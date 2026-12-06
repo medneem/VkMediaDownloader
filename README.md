@@ -8,4 +8,6 @@
 2. Откройте [«Установить VK Media Downloader»](https://raw.githubusercontent.com/medneem/VkMediaDownloader/main/VkMediaDownloader.user.js) и подтвердите установку в Tampermonkey.
 3. Обновите открытую страницу VK, наведите курсор на трек и нажмите значок скачивания рядом с меню `…`.
 
+Если ссылку перехватывает AdGuard, откройте [страницу скрипта на GitHub](https://github.com/medneem/VkMediaDownloader/blob/main/VkMediaDownloader.user.js) и нажмите **Copy raw file** рядом с кнопкой **Raw**. В Tampermonkey выберите **«Создать новый скрипт»**, замените весь шаблон скопированным кодом и сохраните. Отключать AdGuard не нужно.
+
 Файл сохраняется под именем `Исполнитель — Название.mp3`. Если VK отдаёт MP3, скрипт сохраняет его как есть. Для AAC и незашифрованных HLS-потоков с TS-сегментами он загружает FFmpeg.wasm с jsDelivr и конвертирует трек в браузере. Устанавливать системный FFmpeg не нужно.
