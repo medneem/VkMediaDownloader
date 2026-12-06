@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         VK Media Downloader
 // @namespace    https://github.com/medneem/VkMediaDownloader
-// @version      0.1.6
+// @version      0.1.7
 // @description  Добавляет скачивание MP3 и битрейт к трекам в разделе «Моя музыка» VK.
 // @updateURL    https://raw.githubusercontent.com/medneem/VkMediaDownloader/main/VkMediaDownloader.user.js
 // @downloadURL  https://raw.githubusercontent.com/medneem/VkMediaDownloader/main/VkMediaDownloader.user.js
@@ -21,7 +21,6 @@
     const actionsSelector = '[data-testid="audiorow-actions"] > div';
     const menuSelector = '[data-testid="MusicAudio_MenuButton"]';
     const moreIconSelector = 'svg[class*="vkuiIcon--more_"]';
-    const durationSelector = '.vkit-s6OAGS';
     const standardBitrates = [8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 192, 224, 256, 320];
     const mpeg1Layer3Rates = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320];
     const mpeg2Layer3Rates = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160];
@@ -566,13 +565,29 @@
     }
 
     /**
+     * Находит контейнер длительности по тестовому атрибуту или по тексту времени в строке.
+     * Без атрибута учитывает только некликабельные конечные элементы формата М:СС или Ч:ММ:СС,
+     * чтобы не спутать время с названием трека или кнопкой. При неоднозначности возвращает null.
+     */
+    function findDurationContainer(row) {
+        const duration = row.querySelector('[data-testid="MusicTrackRow_Duration"]');
+        if (duration) return duration.parentElement;
+
+        const candidates = Array.from(row.querySelectorAll('time, span')).filter(element =>
+            element.childElementCount === 0 &&
+            /^[0-9]+(?::[0-5][0-9]){1,2}$/.test(element.textContent.trim()) &&
+            !element.closest('a, button, [role="button"], [role="group"]')
+        );
+        return candidates.length === 1 ? candidates[0].parentElement : null;
+    }
+
+    /**
      * Добавляет в строку кнопку и метки, когда VK отрисовал нужные элементы.
      * Ищет группу действий по роли вокруг меню «…», а при необходимости — по data-testid.
      * Восстанавливает сохранённый битрейт после перерисовки и сбрасывает его при смене трека.
      */
     function refreshRow(row) {
-        const duration = row.querySelector('[data-testid="MusicTrackRow_Duration"]')?.parentElement
-            ?? row.querySelector(durationSelector);
+        const duration = findDurationContainer(row);
         if (duration) {
             duration.classList.add('vkmd-duration');
             addBitrateLabel(duration);
