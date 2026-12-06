@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         VK Media Downloader
 // @namespace    https://github.com/medneem/VkMediaDownloader
-// @version      0.1.5
+// @version      0.1.6
 // @description  Добавляет скачивание MP3 и битрейт к трекам в разделе «Моя музыка» VK.
 // @updateURL    https://raw.githubusercontent.com/medneem/VkMediaDownloader/main/VkMediaDownloader.user.js
 // @downloadURL  https://raw.githubusercontent.com/medneem/VkMediaDownloader/main/VkMediaDownloader.user.js
@@ -373,7 +373,7 @@
             Math.abs(rate - average) < Math.abs(best - average) ? rate : best
         );
         const bitrate = Math.abs(nearest - average) <= 10 ? nearest : Math.round(average);
-        return `${bitrate} кбит/с`;
+        return `${bitrate} kb\\s`;
     }
 
     /**
