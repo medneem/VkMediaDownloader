@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         VK Media Downloader
 // @namespace    https://github.com/medneem/VkMediaDownloader
-// @version      0.1.8
+// @version      0.1.9
 // @description  Добавляет скачивание MP3 и битрейт к трекам в разделе «Моя музыка» VK.
 // @updateURL    https://raw.githubusercontent.com/medneem/VkMediaDownloader/main/VkMediaDownloader.user.js
 // @downloadURL  https://raw.githubusercontent.com/medneem/VkMediaDownloader/main/VkMediaDownloader.user.js
@@ -135,16 +135,19 @@
     }
 
     /**
-     * Запрашивает медиафайл без отправки cookies и с ограничением времени ожидания.
-     * Проверяет HTTP-статус и конечный адрес после перенаправлений перед чтением ответа.
+     * Запрашивает целый медиафайл без cookies и без использования HTTP-кэша.
+     * Проверяет конечный адрес и принимает только HTTP 200: фрагмент с HTTP 206
+     * нельзя сохранить как готовый трек или передать в FFmpeg как полный файл.
      */
     async function fetchMedia(url) {
         const response = await fetch(url, {
+            cache: 'no-store',
             credentials: 'omit',
             signal: AbortSignal.timeout(25000),
         });
-        if (!response.ok || !mediaUrl(response.url)) {
-            throw new Error('Сервер VK не отдал аудио.');
+        if (response.status !== 200 || !mediaUrl(response.url)) {
+            await response.body?.cancel();
+            throw new Error('Сервер VK не отдал полный файл.');
         }
         return response;
     }
@@ -422,13 +425,14 @@
     }
 
     /**
-     * Запрашивает до 16 КиБ MP3 начиная с заданного смещения.
+     * Запрашивает до 16 КиБ MP3 начиная с заданного смещения, не сохраняя фрагмент в HTTP-кэше.
      * Если сервер игнорирует Range или перенаправляет на недопустимый адрес,
      * отменяет чтение ответа и возвращает пустой массив.
      */
     async function readMp3Range(url, offset) {
         const response = await fetch(url, {
             headers: { Range: `bytes=${offset}-${offset + 16383}` },
+            cache: 'no-store',
             credentials: 'omit',
             signal: AbortSignal.timeout(8000),
         });
@@ -482,12 +486,13 @@
         try {
             const response = await fetch(url, {
                 method: 'HEAD',
+                cache: 'no-store',
                 credentials: 'omit',
                 signal: AbortSignal.timeout(8000),
             });
             const bytes = Number(response.headers.get('content-length'));
             const type = response.headers.get('content-type')?.split(';')[0];
-            if (response.ok && mediaUrl(response.url) && type?.startsWith('audio/') && bytes > 0) {
+            if (response.status === 200 && mediaUrl(response.url) && type?.startsWith('audio/') && bytes > 0) {
                 const mode = type === 'audio/mpeg' ? await readMp3Mode(url, bytes) : '';
                 return [mode, formatBitrate(bytes, audio.duration)].filter(Boolean).join(' ');
             }
