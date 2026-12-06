@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         VK Media Downloader
 // @namespace    https://github.com/medneem/VkMediaDownloader
-// @version      0.1.4
+// @version      0.1.5
 // @description  Добавляет скачивание MP3 и битрейт к трекам в разделе «Моя музыка» VK.
 // @updateURL    https://raw.githubusercontent.com/medneem/VkMediaDownloader/main/VkMediaDownloader.user.js
 // @downloadURL  https://raw.githubusercontent.com/medneem/VkMediaDownloader/main/VkMediaDownloader.user.js
@@ -11,14 +11,16 @@
 // @run-at       document-idle
 // ==/UserScript==
 
+// Изолирует состояние скрипта от кода страницы и запускает наблюдение за списком треков.
 (() => {
     'use strict';
 
     const rowSelector = '[data-audio-id]';
     const buttonSelector = '.vkmd-download';
     const bitrateSelector = '.vkmd-bitrate';
-    // VK can render the same components with or without test IDs.
-    const actionsSelector = '[data-testid="audiorow-actions"] > div, .vkit-F4cjYq > div';
+    const actionsSelector = '[data-testid="audiorow-actions"] > div';
+    const menuSelector = '[data-testid="MusicAudio_MenuButton"]';
+    const moreIconSelector = 'svg[class*="vkuiIcon--more_"]';
     const durationSelector = '.vkit-s6OAGS';
     const standardBitrates = [8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 192, 224, 256, 320];
     const mpeg1Layer3Rates = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320];
@@ -80,6 +82,10 @@
     `;
     document.head.append(style);
 
+    /**
+     * Показывает сообщение о ходе загрузки или её результате в общем уведомлении.
+     * duration задаёт время показа в миллисекундах; при нуле оно остаётся до следующего сообщения.
+     */
     function showStatus(message, duration = 0) {
         if (!status?.isConnected) {
             status = document.createElement('div');
@@ -95,8 +101,12 @@
         }
     }
 
+    /**
+     * Читает данные трека из React-компонента VK, которому принадлежит строка.
+     * Сверяет идентификаторы владельца и записи с data-audio-id. Возвращает null,
+     * если подходящий трек не найден или VK пометил его как заблокированный.
+     */
     function readTrack(row) {
-        // The VK component owning the row has the track and its playback sources.
         const pageRow = unsafeWindow.Element.prototype.closest.call(row, rowSelector);
         const fiberKey = Object.keys(pageRow).find(key => key.startsWith('__reactFiber$'));
         for (let fiber = pageRow[fiberKey]; fiber; fiber = fiber.return) {
@@ -109,6 +119,11 @@
         return null;
     }
 
+    /**
+     * Приводит абсолютную или относительную ссылку на аудио к полному URL.
+     * Относительная ссылка разрешается относительно base. Допускаются только HTTPS-адреса
+     * известных медиасерверов VK без учётных данных и нестандартного порта.
+     */
     function mediaUrl(value, base) {
         if (typeof value !== 'string' || !value || value.includes('audio_api_unavailable')) return null;
 
@@ -124,6 +139,10 @@
         return url.href;
     }
 
+    /**
+     * Запрашивает медиафайл без отправки cookies и с ограничением времени ожидания.
+     * Проверяет HTTP-статус и конечный адрес после перенаправлений перед чтением ответа.
+     */
     async function fetchMedia(url) {
         const response = await fetch(url, {
             credentials: 'omit',
@@ -135,6 +154,11 @@
         return response;
     }
 
+    /**
+     * Собирает ссылки на источники трека в порядке попыток скачивания:
+     * прямой URL, затем MP3, AAC, AAC пониженного качества и HLS с TS-сегментами.
+     * Для каждого потока основной адрес идёт перед резервным.
+     */
     function sources(audio) {
         const streams = Array.isArray(audio.audio_streams) ? audio.audio_streams : [];
         return [
@@ -148,6 +172,11 @@
         ];
     }
 
+    /**
+     * Загружает конечный незашифрованный HLS-плейлист с отдельными TS-сегментами.
+     * Проверяет ссылки, скачивает сегменты по четыре и заменяет URL в плейлисте
+     * локальными именами. Возвращает плейлист первым в списке файлов для FFmpeg.
+     */
     async function readHls(url) {
         const response = await fetchMedia(url);
         const lines = (await response.text()).split(/\r?\n/).map(line => line.trim());
@@ -179,6 +208,11 @@
         return files;
     }
 
+    /**
+     * Запускает FFmpeg.wasm в отдельном воркере только на время конвертации.
+     * Помещает входные файлы в его виртуальную файловую систему, читает полученный MP3
+     * и освобождает воркер и временный URL даже при ошибке.
+     */
     async function convertToMp3(files) {
         showStatus('Конвертация в MP3…');
         const { FFmpeg } = await import(`${ffmpegPackage}/index.js`);
@@ -216,6 +250,11 @@
         }
     }
 
+    /**
+     * Перебирает доступные адреса трека, пропуская недопустимые и уже проверенные.
+     * Возвращает готовый MP3 без перекодирования, а AAC и поддерживаемый HLS конвертирует.
+     * Если попытка не удалась, пробует следующий источник и в конце сообщает об ошибке.
+     */
     async function downloadAudio(audio) {
         const tried = new Set();
         let lastError;
@@ -242,6 +281,11 @@
         throw lastError ?? new Error('Доступный источник аудио не найден.');
     }
 
+    /**
+     * Передаёт MP3 браузеру через временную ссылку с атрибутом download.
+     * Составляет имя из исполнителя и названия, убирает недопустимые символы
+     * и отзывает временный URL с задержкой, чтобы браузер успел начать загрузку.
+     */
     function saveMp3(blob, audio) {
         const name = [audio.artist, audio.title].filter(Boolean).join(' — ')
             .replace(/[\u0000-\u001f<>:"/\\|?*]/g, '_')
@@ -256,13 +300,18 @@
         setTimeout(() => URL.revokeObjectURL(url), 30000);
     }
 
-    async function onDownload(event, container) {
+    /**
+     * Обрабатывает клик по кнопке скачивания и останавливает его всплытие к плееру VK.
+     * Читает данные трека в момент клика, допускает только одну загрузку за раз
+     * и сбрасывает состояние кнопки как после успеха, так и после ошибки.
+     */
+    async function onDownload(event, row) {
         event.preventDefault();
         event.stopPropagation();
         if (downloading) return;
 
         const button = event.currentTarget;
-        const audio = readTrack(container);
+        const audio = readTrack(row);
         if (!audio) {
             showStatus('Этот трек недоступен для скачивания.', 5000);
             return;
@@ -281,7 +330,12 @@
         }
     }
 
-    function addButton(group, container) {
+    /**
+     * Создаёт кнопку со значком и доступным названием «Скачать MP3».
+     * Связывает её со строкой трека и вставляет в штатную группу перед меню «…»;
+     * если меню не найдено, добавляет кнопку в конец группы.
+     */
+    function addButton(group, row, menu) {
         const button = document.createElement('button');
         button.type = 'button';
         button.className = buttonSelector.slice(1);
@@ -303,12 +357,16 @@
         path.setAttribute('stroke-linejoin', 'round');
         icon.append(path);
         button.append(icon);
-        button.addEventListener('click', event => onDownload(event, container));
-        const menu = group.querySelector('[data-testid="MusicAudio_MenuButton"], .vkuiIcon--more_20');
-        const menuItem = Array.from(group.children).find(child => child.contains(menu));
+        button.addEventListener('click', event => onDownload(event, row));
+        const menuItem = menu && Array.from(group.children).find(child => child.contains(menu));
         group.insertBefore(button, menuItem ?? null);
     }
 
+    /**
+     * Вычисляет средний битрейт в кбит/с по размеру в байтах и длительности в секундах.
+     * Если до ближайшего стандартного значения не больше 10 кбит/с, выводит его.
+     * Иначе округляет вычисленное значение до целого.
+     */
     function formatBitrate(bytes, duration) {
         const average = bytes * 8 / duration / 1000;
         const nearest = standardBitrates.reduce((best, rate) =>
@@ -318,6 +376,11 @@
         return `${bitrate} кбит/с`;
     }
 
+    /**
+     * Разбирает заголовок кадра MPEG Layer III по указанному смещению.
+     * Возвращает битрейт, длину кадра для перехода к следующему и позицию маркера Xing/Info.
+     * Для неполного или неподдерживаемого заголовка возвращает null.
+     */
     function mp3Frame(bytes, offset) {
         const flags = bytes[offset + 1];
         const version = (flags >> 3) & 3;
@@ -340,6 +403,11 @@
         };
     }
 
+    /**
+     * Определяет режим MP3 по маркерам первого кадра: Info даёт «cb», Xing и VBRI — «vb».
+     * Если маркера нет, ищет различия битрейта между доступными кадрами.
+     * Одинаковые кадры в коротком фрагменте не доказывают постоянный битрейт всего файла.
+     */
     function mp3Mode(bytes, offset) {
         const firstFrame = mp3Frame(bytes, offset);
         if (!firstFrame) return '';
@@ -358,6 +426,11 @@
         return '';
     }
 
+    /**
+     * Запрашивает до 16 КиБ MP3 начиная с заданного смещения.
+     * Если сервер игнорирует Range или перенаправляет на недопустимый адрес,
+     * отменяет чтение ответа и возвращает пустой массив.
+     */
     async function readMp3Range(url, offset) {
         const response = await fetch(url, {
             headers: { Range: `bytes=${offset}-${offset + 16383}` },
@@ -371,12 +444,17 @@
         return new Uint8Array(await response.arrayBuffer());
     }
 
+    /**
+     * Находит начало первого кадра MP3 за тегом ID3v2, если тег есть.
+     * При большом теге запрашивает второй фрагмент с начала аудиоданных.
+     * Возвращает пустую строку, если режим невозможно определить или запрос не удался.
+     */
     async function readMp3Mode(url, size) {
         try {
             let bytes = await readMp3Range(url, 0);
             let offset = 0;
             if (bytes.length >= 10 && String.fromCharCode(...bytes.subarray(0, 3)) === 'ID3') {
-                // ID3v2 stores its size in four seven-bit bytes, excluding the header and optional footer.
+                // В ID3v2 размер записан в четырёх семибитных байтах без учёта заголовка и необязательного футера.
                 const tagSize = bytes.subarray(6, 10).reduce((total, byte) => total * 128 + (byte & 127), 0);
                 const footerSize = bytes[3] === 4 && (bytes[5] & 16) ? 10 : 0;
                 offset = 10 + tagSize + footerSize;
@@ -392,6 +470,11 @@
         }
     }
 
+    /**
+     * Узнаёт размер исходного аудио через HEAD и рассчитывает средний битрейт.
+     * Для MP3 ставит «vb» или «cb» перед числом, если фрагмента файла достаточно
+     * для распознавания режима. При отсутствии размера или длительности метка остаётся пустой.
+     */
     async function readBitrate(audio) {
         if (!Number.isFinite(audio.duration) || audio.duration <= 0) return '';
 
@@ -411,10 +494,10 @@
             const type = response.headers.get('content-type')?.split(';')[0];
             if (response.ok && mediaUrl(response.url) && type?.startsWith('audio/') && bytes > 0) {
                 const mode = type === 'audio/mpeg' ? await readMp3Mode(url, bytes) : '';
-                return [formatBitrate(bytes, audio.duration), mode].filter(Boolean).join(' ');
+                return [mode, formatBitrate(bytes, audio.duration)].filter(Boolean).join(' ');
             }
         } catch {
-            // Some CDNs don't return the file size on HEAD.
+            // Если медиасервер не отвечает на HEAD, показать битрейт без размера нельзя.
         }
         return '';
     }
@@ -423,12 +506,21 @@
     const pendingBitrates = new Set();
     let activeBitrates = 0;
 
+    /**
+     * Обновляет обе метки битрейта в строке: рядом со временем и в группе действий.
+     * Записывает текст только если он изменился, чтобы не создавать лишние изменения DOM.
+     */
     function updateBitrate(row, bitrate) {
         row.querySelectorAll(bitrateSelector).forEach(label => {
             if (label.textContent !== bitrate) label.textContent = bitrate;
         });
     }
 
+    /**
+     * Запускает определение битрейта для видимых строк, максимум для четырёх одновременно.
+     * Сохраняет результат в состоянии строки и проверяет, не подставил ли VK другой трек
+     * в тот же элемент, пока запросы выполнялись.
+     */
     function loadVisibleBitrates() {
         for (const row of pendingBitrates) {
             if (activeBitrates >= 4) break;
@@ -451,6 +543,7 @@
         }
     }
 
+    // Ставит в очередь только видимые строки и убирает их из очереди, если их прокрутили.
     const bitrateObserver = new IntersectionObserver(entries => {
         for (const { target, isIntersecting } of entries) {
             if (isIntersecting) pendingBitrates.add(target);
@@ -459,6 +552,10 @@
         loadVisibleBitrates();
     });
 
+    /**
+     * Создаёт пустую метку битрейта с пояснением «vb» и «cb».
+     * При повторной обработке контейнера оставляет существующую метку.
+     */
     function addBitrateLabel(parent) {
         if (parent.querySelector(`:scope > ${bitrateSelector}`)) return;
 
@@ -468,6 +565,11 @@
         parent.prepend(label);
     }
 
+    /**
+     * Добавляет в строку кнопку и метки, когда VK отрисовал нужные элементы.
+     * Ищет группу действий по роли вокруг меню «…», а при необходимости — по data-testid.
+     * Восстанавливает сохранённый битрейт после перерисовки и сбрасывает его при смене трека.
+     */
     function refreshRow(row) {
         const duration = row.querySelector('[data-testid="MusicTrackRow_Duration"]')?.parentElement
             ?? row.querySelector(durationSelector);
@@ -475,10 +577,13 @@
             duration.classList.add('vkmd-duration');
             addBitrateLabel(duration);
         }
-        const group = row.querySelector(actionsSelector);
+        // Роль группы вокруг меню сохраняется и в разметке без тестовых атрибутов.
+        const menu = row.querySelector(menuSelector) ?? row.querySelector(moreIconSelector)?.closest('button');
+        const menuGroup = menu?.closest('[role="group"]');
+        const group = menuGroup && row.contains(menuGroup) ? menuGroup : row.querySelector(actionsSelector);
         if (group) {
             addBitrateLabel(group);
-            if (!group.querySelector(buttonSelector)) addButton(group, row);
+            if (!group.querySelector(buttonSelector)) addButton(group, row, menu);
         }
 
         const state = trackBitrates.get(row);
@@ -492,12 +597,17 @@
         }
     }
 
+    /**
+     * Обрабатывает строки внутри переданного документа или элемента.
+     * Если сам элемент — строка трека, обрабатывает и её, поскольку querySelectorAll ищет потомков.
+     */
     function scan(root) {
         if (root.matches?.(rowSelector)) refreshRow(root);
         root.querySelectorAll(rowSelector).forEach(refreshRow);
     }
 
     scan(document);
+    // Подхватывает новые треки, появление группы при наведении и повторное использование строк VK.
     new MutationObserver(records => {
         for (const record of records) {
             const row = record.target.closest(rowSelector);
