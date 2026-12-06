@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         VK Media Downloader
 // @namespace    https://github.com/medneem/VkMediaDownloader
-// @version      0.1.7
+// @version      0.1.8
 // @description  Добавляет скачивание MP3 и битрейт к трекам в разделе «Моя музыка» VK.
 // @updateURL    https://raw.githubusercontent.com/medneem/VkMediaDownloader/main/VkMediaDownloader.user.js
 // @downloadURL  https://raw.githubusercontent.com/medneem/VkMediaDownloader/main/VkMediaDownloader.user.js
@@ -53,18 +53,14 @@
             color: var(--vkui--color_icon_accent, #2688eb);
         }
         ${buttonSelector}[aria-busy="true"] { opacity: .5; cursor: progress; }
-        .vkmd-duration {
-            display: inline-flex;
-            align-items: baseline;
-        }
         ${bitrateSelector} {
+            display: none;
             align-self: center;
             color: var(--vkui--color_text_secondary, #818c99);
             font-size: 12px;
             white-space: nowrap;
         }
-        ${bitrateSelector}:empty { display: none; }
-        .vkmd-duration > ${bitrateSelector} { margin-inline-end: 8px; }
+        ${rowSelector}:hover ${bitrateSelector}:not(:empty) { display: inline; }
         .vkmd-status {
             position: fixed;
             inset-inline-end: 20px;
@@ -506,13 +502,12 @@
     let activeBitrates = 0;
 
     /**
-     * Обновляет обе метки битрейта в строке: рядом со временем и в группе действий.
+     * Обновляет метку битрейта в группе действий, если VK уже отрисовал её.
      * Записывает текст только если он изменился, чтобы не создавать лишние изменения DOM.
      */
     function updateBitrate(row, bitrate) {
-        row.querySelectorAll(bitrateSelector).forEach(label => {
-            if (label.textContent !== bitrate) label.textContent = bitrate;
-        });
+        const label = row.querySelector(bitrateSelector);
+        if (label && label.textContent !== bitrate) label.textContent = bitrate;
     }
 
     /**
@@ -565,33 +560,11 @@
     }
 
     /**
-     * Находит контейнер длительности по тестовому атрибуту или по тексту времени в строке.
-     * Без атрибута учитывает только некликабельные конечные элементы формата М:СС или Ч:ММ:СС,
-     * чтобы не спутать время с названием трека или кнопкой. При неоднозначности возвращает null.
-     */
-    function findDurationContainer(row) {
-        const duration = row.querySelector('[data-testid="MusicTrackRow_Duration"]');
-        if (duration) return duration.parentElement;
-
-        const candidates = Array.from(row.querySelectorAll('time, span')).filter(element =>
-            element.childElementCount === 0 &&
-            /^[0-9]+(?::[0-5][0-9]){1,2}$/.test(element.textContent.trim()) &&
-            !element.closest('a, button, [role="button"], [role="group"]')
-        );
-        return candidates.length === 1 ? candidates[0].parentElement : null;
-    }
-
-    /**
-     * Добавляет в строку кнопку и метки, когда VK отрисовал нужные элементы.
+     * Добавляет кнопку и метку битрейта, когда VK отрисовал группу действий.
      * Ищет группу действий по роли вокруг меню «…», а при необходимости — по data-testid.
      * Восстанавливает сохранённый битрейт после перерисовки и сбрасывает его при смене трека.
      */
     function refreshRow(row) {
-        const duration = findDurationContainer(row);
-        if (duration) {
-            duration.classList.add('vkmd-duration');
-            addBitrateLabel(duration);
-        }
         // Роль группы вокруг меню сохраняется и в разметке без тестовых атрибутов.
         const menu = row.querySelector(menuSelector) ?? row.querySelector(moreIconSelector)?.closest('button');
         const menuGroup = menu?.closest('[role="group"]');
